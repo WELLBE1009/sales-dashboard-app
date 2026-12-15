@@ -5,8 +5,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sales Comparison Dashboard</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- 見た目(Tailwind CSS)とアイコン(Lucide)はサイト内のファイルを使う。index.htmlのクラスを変えたら vendor/README.md の手順で tailwind.min.css を作り直す -->
+    <script src="vendor/lucide.min.js"></script>
     <style>
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
@@ -26,6 +26,8 @@
             color-scheme: light;
         }
     </style>
+    <!-- CDN版と同じく、上の<style>より後に読み込む -->
+    <link rel="stylesheet" href="vendor/tailwind.min.css" />
 <link rel="stylesheet" href="/index.css">
 </head>
 <body class="bg-gradient-to-br from-slate-50 to-slate-100">
