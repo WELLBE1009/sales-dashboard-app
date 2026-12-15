@@ -5,6 +5,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sales Comparison Dashboard</title>
+    <!-- ホーム画面に追加したとき、アプリのように全画面で開くための設定 -->
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#f8fafc" />
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="売上比較" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <!-- 見た目(Tailwind CSS)とアイコン(Lucide)はサイト内のファイルを使う。index.htmlのクラスを変えたら vendor/README.md の手順で tailwind.min.css を作り直す -->
     <script src="vendor/lucide.min.js"></script>
     <style>
@@ -932,5 +941,13 @@
         init();
     </script>
 <script type="module" src="/index.tsx"></script>
+<script>
+    // ホーム画面アプリ用のService Worker（売上データはキャッシュしない）
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+            navigator.serviceWorker.register('sw.js').catch(function () {});
+        });
+    }
+</script>
 </body>
 </html>
