@@ -70,6 +70,8 @@
             periodStartDate: localStorage.getItem('dashboard_periodStartDate') ? JSON.parse(localStorage.getItem('dashboard_periodStartDate')) : '2025-10-01',
             periodEndDate: localStorage.getItem('dashboard_periodEndDate') ? JSON.parse(localStorage.getItem('dashboard_periodEndDate')) : '2025-10-15',
             isSummarizing: false,
+            // 比較方法: 'sameDate' = 前年同日, 'sameWeekday' = 前年同曜日（364日前）
+            compareMode: localStorage.getItem('dashboard_compareMode') ? JSON.parse(localStorage.getItem('dashboard_compareMode')) : 'sameDate',
         };
 
 
@@ -172,8 +174,34 @@
             const dateObj = new Date(parts[0], parts[1] - 1, parts[2]);
             if (isNaN(dateObj.getTime())) return null;
            
-            dateObj.setFullYear(dateObj.getFullYear() - 1);
+            if (state.compareMode === 'sameWeekday') {
+                // 364日前 = 52週前なので、必ず同じ曜日になる
+                dateObj.setDate(dateObj.getDate() - 364);
+            } else {
+                dateObj.setFullYear(dateObj.getFullYear() - 1);
+            }
             return `${dateObj.getFullYear()}/${String(dateObj.getMonth() + 1).padStart(2, '0')}/${String(dateObj.getDate()).padStart(2, '0')}`;
+        }
+
+
+        const WEEKDAY_LABELS = ['日', '月', '火', '水', '木', '金', '土'];
+
+        // "2026/12/14" -> "2026/12/14(月)"
+        function formatDateWithWeekday(dateStr) {
+            if (!dateStr) return dateStr;
+            const parts = dateStr.split(/[/-]/).map(p => parseInt(p, 10));
+            if (parts.length !== 3) return dateStr;
+            const dateObj = new Date(parts[0], parts[1] - 1, parts[2]);
+            if (isNaN(dateObj.getTime())) return dateStr;
+            return `${dateStr}(${WEEKDAY_LABELS[dateObj.getDay()]})`;
+        }
+
+        function getCompareModeLabel() {
+            return state.compareMode === 'sameWeekday' ? '前年同曜日' : '前年同日';
+        }
+
+        function getComparePeriodLabel() {
+            return state.compareMode === 'sameWeekday' ? '前年同曜日の期間' : '前年同期間';
         }
 
 
@@ -240,28 +268,28 @@
         const handleSingleDayCsvDownload = () => {
             const { storeData, comparisonData } = getMemoizedData();
             if(!state.selectedDate) return;
-            const headers = ['店舗', 'カテゴリ', `売上 (${state.selectedDate})`, `前年売上 (${getComparisonDate(state.selectedDate) || 'N/A'})`, '前年比', '差額'];
+            const headers = ['店舗', 'カテゴリ', `売上 (${state.selectedDate})`, `${getCompareModeLabel()}の売上 (${getComparisonDate(state.selectedDate) || 'N/A'})`, '前年比', '差額'];
             const dataGetter = (store, key) => ({
                 current: (storeData[store]?.[key]) || 0,
                 previous: (comparisonData[store]?.[key])
             });
             const csvRows = generateCsvRows(dataGetter);
             const csvString = convertToCsv(headers, csvRows);
-            downloadCsv(csvString, `sales_daily_${state.selectedDate.replace(/\//g, '-')}.csv`);
+            downloadCsv(csvString, `sales_daily_${state.selectedDate.replace(/\//g, '-')}${state.compareMode === 'sameWeekday' ? '_vs_weekday' : ''}.csv`);
         };
 
 
         const handlePeriodSummaryCsvDownload = () => {
             const start = state.periodStartDate.replace(/-/g, '/');
             const end = state.periodEndDate.replace(/-/g, '/');
-            const headers = ['店舗', 'カテゴリ', `期間合計 (${start} - ${end})`, '前年同期間合計', '前年比', '差額'];
+            const headers = ['店舗', 'カテゴリ', `期間合計 (${start} - ${end})`, `${getComparePeriodLabel()}合計 (${getComparisonDate(start) || 'N/A'} - ${getComparisonDate(end) || 'N/A'})`, '前年比', '差額'];
             const dataGetter = (store, key) => ({
                 current: state.periodSummary[store]?.[key] || 0,
                 previous: state.comparisonPeriodSummary?.[store]?.[key]
             });
             const csvRows = generateCsvRows(dataGetter);
             const csvString = convertToCsv(headers, csvRows);
-            downloadCsv(csvString, `sales_period_${state.periodStartDate}_to_${state.periodEndDate}.csv`);
+            downloadCsv(csvString, `sales_period_${state.periodStartDate}_to_${state.periodEndDate}${state.compareMode === 'sameWeekday' ? '_vs_weekday' : ''}.csv`);
         };
 
 
@@ -371,7 +399,7 @@
             return `
                 <div class="bg-yellow-50 text-yellow-800 p-3 rounded-lg text-sm mb-6 border border-yellow-200 flex items-center gap-2">
                     <i data-lucide="info" class="w-4 h-4 flex-shrink-0"></i>
-                    <span><strong>単日比較データ</strong>は、選択された日付の<strong>前年同日</strong>の売上を使用しています。</span>
+                    <span><strong>単日比較データ</strong>は、${formatDateWithWeekday(state.selectedDate)} に対して<strong>${getCompareModeLabel()}</strong>（${formatDateWithWeekday(comparisonDate) || 'なし'}）の売上を使用しています。</span>
                 </div>
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
                     ${STORE_NAMES.map(storeName => {
@@ -395,7 +423,7 @@
                                 <div class="bg-gradient-to-r from-blue-600 to-blue-700 text-white p-6 rounded-xl shadow-xl">
                                     <h2 class="text-3xl font-bold text-center">${storeName}</h2>
                                     <p class="text-sm text-center mt-1 opacity-90">
-                                        比較対象日: ${comparisonDate || 'なし'}
+                                        比較対象日: ${formatDateWithWeekday(comparisonDate) || 'なし'}（${getCompareModeLabel()}）
                                     </p>
                                 </div>
                                 ${renderSalesCard({ title: "売上日計", data, prevData, dataKey: "売上日計" })}
@@ -438,8 +466,8 @@
 
             return `
                 <div class="bg-indigo-50 text-indigo-800 p-4 rounded-lg text-base mb-6 border border-indigo-200">
-                    <p><strong>対象期間:</strong> ${start} 〜 ${end}</p>
-                    <p><strong>比較期間:</strong> ${getComparisonDate(start)} 〜 ${getComparisonDate(end)} (前年同期間)</p>
+                    <p><strong>対象期間:</strong> ${formatDateWithWeekday(start)} 〜 ${formatDateWithWeekday(end)}</p>
+                    <p><strong>比較期間:</strong> ${formatDateWithWeekday(getComparisonDate(start))} 〜 ${formatDateWithWeekday(getComparisonDate(end))} (${getComparePeriodLabel()})</p>
                 </div>
                 <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
                     ${STORE_NAMES.map(storeName => {
@@ -456,7 +484,7 @@
                                     <p class="text-4xl font-black text-indigo-600">¥${formatNumber(currentTotal)}</p>
                                 </div>
                                 <div class="mb-6">
-                                    <p class="text-base font-medium text-slate-600">前年同期間比</p>
+                                    <p class="text-base font-medium text-slate-600">${getComparePeriodLabel()}比</p>
                                     ${renderComparisonBadge({ current: currentTotal, previous: prevTotal, isLarge: true, unit: "¥" })}
                                 </div>
                                 <h4 class="text-xl font-semibold text-slate-700 mt-4 pt-4 border-t">カテゴリ別内訳</h4>
@@ -582,6 +610,14 @@
                                         <option value="oldest" ${state.sortOrder === 'oldest' ? 'selected' : ''}>古い順</option>
                                     </select>
                                 </div>
+                                <div class="flex items-center gap-2 w-full sm:w-auto sm:ml-6">
+                                    <i data-lucide="git-compare" class="text-blue-600 w-5 h-5 flex-shrink-0"></i>
+                                    <label for="compare-mode-select" class="text-black font-medium whitespace-nowrap">比較:</label>
+                                    <select id="compare-mode-select" class="w-full px-3 py-2 bg-white text-black border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
+                                        <option value="sameDate" ${state.compareMode === 'sameDate' ? 'selected' : ''}>前年同日</option>
+                                        <option value="sameWeekday" ${state.compareMode === 'sameWeekday' ? 'selected' : ''}>前年同曜日</option>
+                                    </select>
+                                </div>
                                 <div class="w-full sm:w-auto sm:ml-auto flex flex-col sm:flex-row gap-2 mt-2 sm:mt-0">
                                     <button id="csv-daily-btn" class="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors flex items-center justify-center gap-2 font-semibold shadow-md">
                                         <i data-lucide="download" class="w-4 h-4"></i>CSV (単日)
@@ -609,7 +645,7 @@
        
         let memoizedData = {};
         function getMemoizedData() {
-            if (memoizedData.selectedDate === state.selectedDate && memoizedData.allData === state.allData) {
+            if (memoizedData.selectedDate === state.selectedDate && memoizedData.allData === state.allData && memoizedData.compareMode === state.compareMode) {
                 return memoizedData;
             }
             if (!state.selectedDate || Object.keys(state.allData).length === 0) {
@@ -625,6 +661,7 @@
                 comparisonData: compData,
                 selectedDate: state.selectedDate,
                 allData: state.allData,
+                compareMode: state.compareMode,
             };
             return memoizedData;
         }
@@ -676,22 +713,42 @@
                     return [storeName, storeSummary];
                 }));
                 
-                const compStart = getComparisonDate(start);
-                const compEnd = getComparisonDate(end);
-                if(compStart && compEnd) {
-                    state.comparisonPeriodSummary = Object.fromEntries(STORE_NAMES.map(storeName => {
-                        const filteredData = (state.allData[storeName] || []).filter(item => item['対象日'] >= compStart && item['対象日'] <= compEnd);
-                        const storeSummary = Object.fromEntries(SUMMABLE_KEYS.map(key => [key, filteredData.reduce((acc, item) => acc + (item[key] || 0), 0)]));
-                        return [storeName, storeSummary];
-                    }));
-                } else {
-                    state.comparisonPeriodSummary = null;
-                }
+                computeComparisonPeriodSummary();
 
                 state.isSummarizing = false;
                 showAlert(`期間集計を完了しました (${start}〜${end})`);
                 renderApp();
             }, 500);
+        }
+
+
+        // 比較期間（前年同期間 or 前年同曜日の期間）の合計を計算する
+        function computeComparisonPeriodSummary() {
+            const start = state.periodStartDate.replace(/-/g, '/');
+            const end = state.periodEndDate.replace(/-/g, '/');
+            const compStart = getComparisonDate(start);
+            const compEnd = getComparisonDate(end);
+            if (compStart && compEnd) {
+                state.comparisonPeriodSummary = Object.fromEntries(STORE_NAMES.map(storeName => {
+                    const filteredData = (state.allData[storeName] || []).filter(item => item['対象日'] >= compStart && item['対象日'] <= compEnd);
+                    const storeSummary = Object.fromEntries(SUMMABLE_KEYS.map(key => [key, filteredData.reduce((acc, item) => acc + (item[key] || 0), 0)]));
+                    return [storeName, storeSummary];
+                }));
+            } else {
+                state.comparisonPeriodSummary = null;
+            }
+        }
+
+
+        function handleCompareModeChange(e) {
+            state.compareMode = e.target.value === 'sameWeekday' ? 'sameWeekday' : 'sameDate';
+            localStorage.setItem('dashboard_compareMode', JSON.stringify(state.compareMode));
+            // 期間集計済みなら、新しい比較方法で集計し直す
+            if (state.periodSummary) {
+                handleSummarize();
+            } else {
+                renderApp();
+            }
         }
 
 
@@ -744,6 +801,9 @@
 
             const sortSelect = document.getElementById('sort-select');
             if (sortSelect) sortSelect.addEventListener('change', handleSortChange);
+
+            const compareModeSelect = document.getElementById('compare-mode-select');
+            if (compareModeSelect) compareModeSelect.addEventListener('change', handleCompareModeChange);
 
             const reloadBtn = document.getElementById('reload-btn');
             if (reloadBtn) reloadBtn.addEventListener('click', loadData);
