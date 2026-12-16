@@ -54,6 +54,10 @@
             '福岡': { id: SPREADSHEET_ID, sheet: '売上実績一覧（福岡)' },
         };
         const STORE_NAMES = Object.keys(STORE_CONFIG);
+        // サウナ人数の「内女性」（レシートのロッカーキー1000番台）。PCのwellbe_josei.pyが毎朝書き込むタブ
+        const JOSEI_SHEET = '女性人数（栄・福岡）';
+        const JOSEI_STORES = ['栄', '福岡'];
+        const JOSEI_KEY = '女性(S)';
         const COMPARISON_KEYS = ['売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販'];
         const SUMMABLE_KEYS = [
             '売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販',
@@ -154,6 +158,46 @@
             }).filter((item) => item['対象日']);
         }
 
+
+        // 女性人数のタブを読む。読めなくても他の表示には影響させない（空のまま返す）
+        async function fetchJoseiData() {
+            const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&headers=1&sheet=${encodeURIComponent(JOSEI_SHEET)}&tq=${encodeURIComponent('select A, B, D')}`;
+            const result = {};
+            try {
+                const response = await fetch(url);
+                if (!response.ok) return result;
+                const text = await response.text();
+                const data = JSON.parse(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1));
+                if (data.status === 'error') return result;
+                data.table.rows.forEach(row => {
+                    let date = row.c[0]?.v;
+                    const store = row.c[1]?.v;
+                    const women = Number(row.c[2]?.v);
+                    if (typeof date === 'string' && date.startsWith('Date(')) {
+                        const m = date.match(/Date\((\d+),(\d+),(\d+)\)/);
+                        if (m) date = `${m[1]}/${String(parseInt(m[2], 10) + 1).padStart(2, '0')}/${String(m[3]).padStart(2, '0')}`;
+                    }
+                    if (!date || !JOSEI_STORES.includes(store) || !Number.isFinite(women)) return;
+                    (result[store] = result[store] || {})[String(date)] = women;
+                });
+            } catch (e) {
+                console.warn('女性人数のタブを読めませんでした', e);
+            }
+            return result;
+        }
+
+        // 期間の女性人数の合計。サウナ人数がある日すべてに女性人数が入っている時だけ出す
+        function sumJosei(rows) {
+            const target = rows.filter(r => (r['人数(S)'] || 0) > 0);
+            if (target.length === 0 || target.some(r => typeof r[JOSEI_KEY] !== 'number')) return null;
+            return target.reduce((acc, r) => acc + r[JOSEI_KEY], 0);
+        }
+
+        function renderJoseiNote(value) {
+            return typeof value === 'number'
+                ? ` <span class="text-sm font-medium text-slate-500 whitespace-nowrap">（内女性${formatNumber(value)}名）</span>`
+                : '';
+        }
 
         async function fetchAllSheetsData() {
             const allData = {};
@@ -427,7 +471,7 @@
                                     <div class="flex justify-between items-center">
                                         <span class="text-slate-600">${label}:</span>
                                         <span class="text-xl font-semibold text-slate-800">
-                                            ${formatNumber(data?.[subKey] || 0)}${label.includes('人数') ? '人' : '件'}
+                                            ${formatNumber(data?.[subKey] || 0)}${label.includes('人数') ? '人' : '件'}${subKey === '人数(S)' ? renderJoseiNote(data?.[JOSEI_KEY]) : ''}
                                         </span>
                                     </div>
                                 `).join('')}
@@ -560,7 +604,7 @@
                                                 <div class="flex justify-between items-center pl-4">
                                                     <span class="text-sm text-slate-500">${sub.label}:</span>
                                                     <div class="flex flex-col items-end">
-                                                        <span class="text-base font-semibold text-slate-700">${formatNumber(currentData[sub.key] || 0)}${sub.unit}</span>
+                                                        <span class="text-base font-semibold text-slate-700">${formatNumber(currentData[sub.key] || 0)}${sub.unit}${sub.key === '人数(S)' ? renderJoseiNote(currentData[JOSEI_KEY]) : ''}</span>
                                                         ${renderComparisonBadge({ current: currentData[sub.key] || 0, previous: prevData?.[sub.key], unit: sub.unit })}
                                                     </div>
                                                 </div>
@@ -778,6 +822,7 @@
                 state.periodSummary = Object.fromEntries(STORE_NAMES.map(storeName => {
                     const filteredData = (state.allData[storeName] || []).filter(item => item['対象日'] >= start && item['対象日'] <= end);
                     const storeSummary = Object.fromEntries(SUMMABLE_KEYS.map(key => [key, filteredData.reduce((acc, item) => acc + (item[key] || 0), 0)]));
+                    storeSummary[JOSEI_KEY] = JOSEI_STORES.includes(storeName) ? sumJosei(filteredData) : null;
                     return [storeName, storeSummary];
                 }));
                 
@@ -800,6 +845,7 @@
                 state.comparisonPeriodSummary = Object.fromEntries(STORE_NAMES.map(storeName => {
                     const filteredData = (state.allData[storeName] || []).filter(item => item['対象日'] >= compStart && item['対象日'] <= compEnd);
                     const storeSummary = Object.fromEntries(SUMMABLE_KEYS.map(key => [key, filteredData.reduce((acc, item) => acc + (item[key] || 0), 0)]));
+                    storeSummary[JOSEI_KEY] = JOSEI_STORES.includes(storeName) ? sumJosei(filteredData) : null;
                     return [storeName, storeSummary];
                 }));
             } else {
@@ -829,7 +875,13 @@
 
 
             try {
-                const data = await fetchAllSheetsData();
+                const [data, josei] = await Promise.all([fetchAllSheetsData(), fetchJoseiData()]);
+                JOSEI_STORES.forEach(storeName => {
+                    (data[storeName] || []).forEach(row => {
+                        const v = josei[storeName]?.[row['対象日']];
+                        row[JOSEI_KEY] = typeof v === 'number' ? v : null;
+                    });
+                });
                 state.allData = data;
                 
                 const datesSet = new Set();
