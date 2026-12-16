@@ -186,14 +186,22 @@
             return result;
         }
 
-        // 期間の女性人数の合計。サウナ人数がある日すべてに女性人数が入っている時だけ出す
+        // 期間の女性人数の合計。女性人数が入っていない日（レシートが無い日など）は除いて足し、除いた日数も返す
         function sumJosei(rows) {
             const target = rows.filter(r => (r['人数(S)'] || 0) > 0);
-            if (target.length === 0 || target.some(r => typeof r[JOSEI_KEY] !== 'number')) return null;
-            return target.reduce((acc, r) => acc + r[JOSEI_KEY], 0);
+            const withData = target.filter(r => typeof r[JOSEI_KEY] === 'number');
+            if (withData.length === 0) return null;
+            return {
+                total: withData.reduce((acc, r) => acc + r[JOSEI_KEY], 0),
+                missingDays: target.length - withData.length
+            };
         }
 
         function renderJoseiNote(value) {
+            if (value && typeof value === 'object') {
+                const note = value.missingDays > 0 ? `・${value.missingDays}日分なし` : '';
+                return ` <span class="text-sm font-medium text-slate-500 whitespace-nowrap">（内女性${formatNumber(value.total)}名${note}）</span>`;
+            }
             return typeof value === 'number'
                 ? ` <span class="text-sm font-medium text-slate-500 whitespace-nowrap">（内女性${formatNumber(value)}名）</span>`
                 : '';
