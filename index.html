@@ -52,13 +52,15 @@
             '栄': { id: SPREADSHEET_ID, sheet: '売上実績一覧（栄）' },
             '今池': { id: SPREADSHEET_ID, sheet: '売上実績一覧（今池）' },
             '福岡': { id: SPREADSHEET_ID, sheet: '売上実績一覧（福岡)' },
-            // サウナラボはAirメイトの日別成績（売上・客数のみ）。支社PCのwellbe_airregi.pyが毎朝書き込む
-            'ラボ名古屋': { id: SPREADSHEET_ID, sheet: 'エアレジ売上（ラボ名古屋）', lab: true },
-            'ラボ神田': { id: SPREADSHEET_ID, sheet: 'エアレジ売上（ラボ神田）', lab: true },
+            // サウナラボ: 売上日計はAirメイトの日別成績、サウナ・物販・フードはAirレジの商品別売上をまとめたタブ。
+            // どちらも支社PCのwellbe_airregi.pyが毎朝書き込む
+            'ラボ名古屋': { id: SPREADSHEET_ID, sheet: 'エアレジ売上（ラボ名古屋）', catSheet: 'エアレジ部門（ラボ名古屋）', lab: true },
+            'ラボ神田': { id: SPREADSHEET_ID, sheet: 'エアレジ売上（ラボ神田）', catSheet: 'エアレジ部門（ラボ神田）', lab: true },
         };
         const isLab = (storeName) => !!STORE_CONFIG[storeName]?.lab;
-        // ラボは売上日計と客数（人数(S)に入れる）だけを表示する
-        const LAB_SUB_ITEMS = [['客数', '人数(S)']];
+        // ラボの表示項目。サウナの人数は「延長」を除いたサウナ商品の販売数（人数(S)に入れる）
+        const LAB_KEYS = ['売上日計', 'サウナ', '物販', 'フード'];
+        const LAB_SUB_MAP = { 'サウナ': [['人数', '人数(S)']] };
         const STORE_NAMES = Object.keys(STORE_CONFIG);
         // サウナ人数の「内女性」（レシートのロッカーキー1000番台）。PCのwellbe_josei.pyが毎朝書き込むタブ
         const JOSEI_SHEET = '女性人数（栄・福岡）';
@@ -66,7 +68,7 @@
         const JOSEI_KEY = '女性(S)';
         const COMPARISON_KEYS = ['売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販'];
         const SUMMABLE_KEYS = [
-            '売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販',
+            '売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販', 'フード',
             '人数(S)', '人数(C)', '人数(M)', '件数(G)'
         ];
         const SUB_ITEM_MAP = {
@@ -216,9 +218,25 @@
             const allData = {};
             const promises = STORE_NAMES.map(storeName => {
                 const config = STORE_CONFIG[storeName];
-                return fetchSheetData(config.id, config.sheet).then(rows => config.lab
-                    ? rows.map(row => ({ ...row, '売上日計': Number(row['売上']) || 0, '人数(S)': Number(row['客数']) || 0 }))
-                    : rows);
+                if (!config.lab) return fetchSheetData(config.id, config.sheet);
+                return Promise.all([
+                    fetchSheetData(config.id, config.sheet),
+                    // 部門別のタブが読めなくても、売上日計は表示する
+                    fetchSheetData(config.id, config.catSheet).catch(e => { console.warn('部門別のタブを読めませんでした', e); return []; }),
+                ]).then(([rows, catRows]) => {
+                    const cats = Object.fromEntries(catRows.map(r => [String(r['対象日']), r]));
+                    return rows.map(row => {
+                        const c = cats[String(row['対象日'])] || {};
+                        return {
+                            ...row,
+                            '売上日計': Number(row['売上']) || 0,
+                            'サウナ': Number(c['サウナ']) || 0,
+                            '人数(S)': Number(c['サウナ人数']) || 0,
+                            '物販': Number(c['物販']) || 0,
+                            'フード': Number(c['フード']) || 0,
+                        };
+                    });
+                });
             });
             
             const results = await Promise.allSettled(promises);
@@ -349,14 +367,14 @@
         const generateCsvRows = (dataGetter) => {
             const dataRows = [];
             STORE_NAMES.forEach(storeName => {
-                (isLab(storeName) ? ['売上日計'] : COMPARISON_KEYS).forEach(mainKey => {
+                (isLab(storeName) ? LAB_KEYS : COMPARISON_KEYS).forEach(mainKey => {
                     const { current, previous } = dataGetter(storeName, mainKey);
                     const comparison = calculateComparison(current, previous);
                     const difference = (previous !== undefined && previous !== null) ? current - previous : 'N/A';
                     dataRows.push([storeName, mainKey, current, previous ?? 'N/A', comparison.percentage, difference]);
 
 
-                    ((isLab(storeName) ? LAB_SUB_ITEMS : SUB_ITEM_MAP[mainKey]) || []).forEach(([label, subKey]) => {
+                    ((isLab(storeName) ? LAB_SUB_MAP : SUB_ITEM_MAP)[mainKey] || []).forEach(([label, subKey]) => {
                         const { current: subCurrent, previous: subPrevious } = dataGetter(storeName, subKey);
                         const subComparison = calculateComparison(subCurrent, subPrevious);
                         const subDifference = (subPrevious !== undefined && subPrevious !== null) ? subCurrent - subPrevious : 'N/A';
@@ -540,7 +558,9 @@
                                         比較対象日: ${formatDateWithWeekday(comparisonDate) || 'なし'}（${getCompareModeLabel()}）
                                     </p>
                                 </div>
-                                ${isLab(storeName) ? renderSalesCard({ title: "売上日計", data, prevData, dataKey: "売上日計", subKeys: LAB_SUB_ITEMS }) : `
+                                ${isLab(storeName) ? LAB_KEYS.map(key =>
+                                    renderSalesCard({ title: key, data, prevData, dataKey: key, subKeys: LAB_SUB_MAP[key] || [] })
+                                ).join('') : `
                                 ${renderSalesCard({ title: "売上日計", data, prevData, dataKey: "売上日計" })}
                                 ${Object.entries(SUB_ITEM_MAP).map(([key, subItems]) => 
                                    renderSalesCard({ title: key, data, prevData, dataKey: key, subKeys: subItems })
@@ -576,7 +596,9 @@
                 { key: '物販', label: '物販', subItems: [] },
             ];
             const LAB_CATEGORY_MAP = [
-                { key: '売上日計', label: '売上', subItems: [{ key: '人数(S)', label: '客数', unit: '人' }] },
+                { key: 'サウナ', label: 'サウナ', subItems: [{ key: '人数(S)', label: '人数', unit: '人' }] },
+                { key: '物販', label: '物販', subItems: [] },
+                { key: 'フード', label: 'フード', subItems: [] },
             ];
             
             const start = state.periodStartDate.replace(/-/g, '/');
@@ -606,7 +628,7 @@
                                     <p class="text-base font-medium text-slate-600">${getComparePeriodLabel()}比</p>
                                     ${renderComparisonBadge({ current: currentTotal, previous: prevTotal, isLarge: true, unit: "¥" })}
                                 </div>
-                                <h4 class="text-xl font-semibold text-slate-700 mt-4 pt-4 border-t">${isLab(storeName) ? '客数・客単価' : 'カテゴリ別内訳'}</h4>
+                                <h4 class="text-xl font-semibold text-slate-700 mt-4 pt-4 border-t">カテゴリ別内訳</h4>
                                 <ul class="divide-y divide-slate-100">
                                     ${(isLab(storeName) ? LAB_CATEGORY_MAP : categoryMap).map(({ key, label, subItems }) => `
                                         <li class="py-3 space-y-2">
