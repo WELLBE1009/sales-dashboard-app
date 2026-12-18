@@ -82,6 +82,8 @@
         const JOSEI_KEY = '女性(S)';
         // 内女性を出す店舗。ラボはAirレジの商品名に「女性」が入るサウナ商品の販売数（部門別タブの「内女性」列）
         const JOSEI_SHOW_STORES = [...JOSEI_STORES, 'ラボ名古屋', 'ラボ神田'];
+        // ラボ神田は2025年まで、サウナの商品名に男女が入っていないので女性の人数を数えられない
+        const JOSEI_FROM = { 'ラボ神田': '2026/01/01' };
         const COMPARISON_KEYS = ['売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販'];
         const SUMMABLE_KEYS = [
             '売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販', 'フード',
@@ -261,7 +263,7 @@
                             '物販': Number(c['物販']) || 0,
                             'フード': Number(c['フード']) || 0,
                             // 内女性が入っていない日（列を足す前の日など）は null にして表示しない
-                            [JOSEI_KEY]: typeof c['内女性'] === 'number' ? c['内女性'] : null,
+                            [JOSEI_KEY]: typeof c['内女性'] === 'number' && !(JOSEI_FROM[storeName] && String(row['対象日']) < JOSEI_FROM[storeName]) ? c['内女性'] : null,
                         };
                     });
                 });
