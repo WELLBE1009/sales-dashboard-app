@@ -80,6 +80,8 @@
         const JOSEI_SHEET = '女性人数（栄・福岡）';
         const JOSEI_STORES = ['栄', '福岡'];
         const JOSEI_KEY = '女性(S)';
+        // 内女性を出す店舗。ラボはAirレジの商品名に「女性」が入るサウナ商品の販売数（部門別タブの「内女性」列）
+        const JOSEI_SHOW_STORES = [...JOSEI_STORES, 'ラボ名古屋', 'ラボ神田'];
         const COMPARISON_KEYS = ['売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販'];
         const SUMMABLE_KEYS = [
             '売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販', 'フード',
@@ -258,6 +260,8 @@
                             '人数(S)': Number(c['サウナ人数']) || 0,
                             '物販': Number(c['物販']) || 0,
                             'フード': Number(c['フード']) || 0,
+                            // 内女性が入っていない日（列を足す前の日など）は null にして表示しない
+                            [JOSEI_KEY]: typeof c['内女性'] === 'number' ? c['内女性'] : null,
                         };
                     });
                 });
@@ -934,7 +938,7 @@
                 state.periodSummary = Object.fromEntries(STORE_NAMES.map(storeName => {
                     const filteredData = (state.allData[storeName] || []).filter(item => item['対象日'] >= start && item['対象日'] <= end);
                     const storeSummary = Object.fromEntries(SUMMABLE_KEYS.map(key => [key, filteredData.reduce((acc, item) => acc + (item[key] || 0), 0)]));
-                    storeSummary[JOSEI_KEY] = JOSEI_STORES.includes(storeName) ? sumJosei(filteredData) : null;
+                    storeSummary[JOSEI_KEY] = JOSEI_SHOW_STORES.includes(storeName) ? sumJosei(filteredData) : null;
                     if (isTotal(storeName)) storeSummary._missing = [...new Set(filteredData.flatMap(item => item._missing || []))];
                     return [storeName, storeSummary];
                 }));
@@ -958,7 +962,7 @@
                 state.comparisonPeriodSummary = Object.fromEntries(STORE_NAMES.map(storeName => {
                     const filteredData = (state.allData[storeName] || []).filter(item => item['対象日'] >= compStart && item['対象日'] <= compEnd);
                     const storeSummary = Object.fromEntries(SUMMABLE_KEYS.map(key => [key, filteredData.reduce((acc, item) => acc + (item[key] || 0), 0)]));
-                    storeSummary[JOSEI_KEY] = JOSEI_STORES.includes(storeName) ? sumJosei(filteredData) : null;
+                    storeSummary[JOSEI_KEY] = JOSEI_SHOW_STORES.includes(storeName) ? sumJosei(filteredData) : null;
                     if (isTotal(storeName)) storeSummary._missing = [...new Set(filteredData.flatMap(item => item._missing || []))];
                     return [storeName, storeSummary];
                 }));
