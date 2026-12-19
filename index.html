@@ -63,19 +63,22 @@
         const LAB_SUB_MAP = { 'サウナ': [['人数', '人数(S)']] };
         // シートから読む店舗
         const FETCH_STORES = Object.keys(STORE_CONFIG);
-        // 5店舗合計: 読み込んだ5店舗を日付ごとに足した行。ラボのフードはグリルとして数える
+        // 5店舗合計: 読み込んだ5店舗を日付ごとに足した行。
+        // 飲食はウェルビー（栄・今池・福岡のグリル）とラボ（名古屋・神田のフード）を分けて出す（12/19 専務の依頼）
         const TOTAL_NAME = '5店舗合計';
         const TOTAL_TAB_LABEL = '合計';
         const isTotal = (storeName) => storeName === TOTAL_NAME;
         // 画面に並べる順（合計は最後）
         const STORE_NAMES = [...FETCH_STORES, TOTAL_NAME];
-        // 合計のグリルにはラボのフードが入るが、ラボのフードには件数がないので、合計では件数・客単価を出さない
+        // 合計のグリルはウェルビー3店舗だけなので件数・客単価も出す。ラボのフードには件数がない
+        const TOTAL_KEYS = ['売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', 'フード', '物販'];
         const TOTAL_SUB_MAP = {
             'サウナ': [['人数', '人数(S)']],
             '宿泊売上計': [['人数', '人数(C)']],
             'マッサージ': [['人数', '人数(M)']],
+            'グリル': [['件数', '件数(G)']],
         };
-        const TOTAL_TITLES = { '宿泊売上計': '宿泊', 'グリル': 'グリル（ラボのフード込み）' };
+        const TOTAL_TITLES = { '宿泊売上計': '宿泊', 'グリル': 'グリル（ウェルビー3店舗）', 'フード': 'ラボのフード（名古屋・神田）' };
         // サウナ人数の「内女性」（レシートのロッカーキー1000番台）。PCのwellbe_josei.pyが毎朝書き込むタブ
         const JOSEI_SHEET = '女性人数（栄・福岡）';
         const JOSEI_STORES = ['栄', '福岡'];
@@ -287,7 +290,7 @@
 
 
         // 5店舗の行を日付ごとに足して「5店舗合計」の行を作る。
-        // ラボのフードはグリルに足す。その日に行が無い店舗は _missing に名前を残す
+        // ラボのフードは「フード」のまま（グリルとは分ける）。その日に行が無い店舗は _missing に名前を残す
         function buildTotalRows(data) {
             const byStore = Object.fromEntries(FETCH_STORES.map(storeName => [
                 storeName,
@@ -301,11 +304,7 @@
                 FETCH_STORES.forEach(storeName => {
                     const row = byStore[storeName].get(date);
                     if (!row) { total._missing.push(storeName); return; }
-                    SUMMABLE_KEYS.forEach(key => {
-                        const value = Number(row[key]) || 0;
-                        if (isLab(storeName) && key === 'フード') total['グリル'] += value;
-                        else total[key] += value;
-                    });
+                    SUMMABLE_KEYS.forEach(key => { total[key] += Number(row[key]) || 0; });
                 });
                 return total;
             });
@@ -428,7 +427,7 @@
         const generateCsvRows = (dataGetter) => {
             const dataRows = [];
             STORE_NAMES.forEach(storeName => {
-                (isLab(storeName) ? LAB_KEYS : COMPARISON_KEYS).forEach(mainKey => {
+                (isLab(storeName) ? LAB_KEYS : (isTotal(storeName) ? TOTAL_KEYS : COMPARISON_KEYS)).forEach(mainKey => {
                     const subMap = isLab(storeName) ? LAB_SUB_MAP : (isTotal(storeName) ? TOTAL_SUB_MAP : SUB_ITEM_MAP);
                     const { current, previous } = dataGetter(storeName, mainKey);
                     const comparison = calculateComparison(current, previous);
@@ -624,8 +623,7 @@
                                     ${isTotal(storeName) ? renderMissingNote(data._missing) + (prevData ? renderMissingNote(prevData._missing, '前年: ') : '') : ''}
                                 </div>
                                 ${isTotal(storeName) ? `
-                                ${renderSalesCard({ title: "売上日計", data, prevData, dataKey: "売上日計" })}
-                                ${['サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販'].map(key =>
+                                ${TOTAL_KEYS.map(key =>
                                     renderSalesCard({ title: TOTAL_TITLES[key] || key, data, prevData, dataKey: key, subKeys: TOTAL_SUB_MAP[key] || [] })
                                 ).join('')}` : isLab(storeName) ? LAB_KEYS.map(key =>
                                     renderSalesCard({ title: key, data, prevData, dataKey: key, subKeys: LAB_SUB_MAP[key] || [] })
@@ -670,9 +668,9 @@
                 { key: 'フード', label: 'フード', subItems: [] },
             ];
             
-            const TOTAL_CATEGORY_MAP = categoryMap.map(c => c.key === 'グリル'
-                ? { key: 'グリル', label: TOTAL_TITLES['グリル'], subItems: [] }
-                : c);
+            const TOTAL_CATEGORY_MAP = categoryMap.flatMap(c => c.key === 'グリル'
+                ? [{ ...c, label: TOTAL_TITLES['グリル'] }, { key: 'フード', label: TOTAL_TITLES['フード'], subItems: [] }]
+                : [c]);
             const categoryMapFor = (storeName) => isLab(storeName) ? LAB_CATEGORY_MAP : (isTotal(storeName) ? TOTAL_CATEGORY_MAP : categoryMap);
             
             const start = state.periodStartDate.replace(/-/g, '/');
