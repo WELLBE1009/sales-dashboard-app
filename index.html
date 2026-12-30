@@ -36,7 +36,7 @@
         }
     </style>
     <!-- CDN版と同じく、上の<style>より後に読み込む -->
-    <link rel="stylesheet" href="vendor/tailwind.min.css?v=3" />
+    <link rel="stylesheet" href="vendor/tailwind.min.css?v=4" />
 <link rel="stylesheet" href="/index.css">
 </head>
 <body class="bg-gradient-to-br from-slate-50 to-slate-100">
@@ -87,6 +87,13 @@
         const JOSEI_SHOW_STORES = [...JOSEI_STORES, 'ラボ名古屋', 'ラボ神田'];
         // ラボ神田は2025年まで、サウナの商品名に男女が入っていないので女性の人数を数えられない
         const JOSEI_FROM = { 'ラボ神田': '2026/01/01' };
+        // サウナ人数のナイト重複直し。ポッシブル集計の「サウナ利用料合計」はサウナ＋ナイトサウナで、
+        // サウナの行にナイトのお客さまが含まれているため、合計の行（売上実績一覧の人数(S)）はナイト分が二重。
+        // PCのwellbe_sauna.pyが毎朝「サウナ」の行の人数をこのタブに書く。値がある日だけ人数(S)をこの数に置き換える（金額は変えない）
+        const SAUNA_FIX_SHEET = 'サウナ人数（ナイト重複なし）';
+        const SAUNA_FIX_STORES = ['栄', '福岡'];
+        // ナイトサウナの件数（サウナ人数の内数）。同じタブのD列
+        const NIGHT_KEY = 'ナイト(S)';
         const COMPARISON_KEYS = ['売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販'];
         const SUMMABLE_KEYS = [
             '売上日計', 'サウナ', '宿泊売上計', 'マッサージ', 'グリル', '物販', 'フード',
@@ -215,6 +222,34 @@
             return result;
         }
 
+        // ナイト重複を除いたサウナ人数のタブを読む。読めなくても他の表示には影響させない（空のまま返す）
+        async function fetchSaunaFixData() {
+            const url = `https://docs.google.com/spreadsheets/d/${SPREADSHEET_ID}/gviz/tq?tqx=out:json&headers=1&sheet=${encodeURIComponent(SAUNA_FIX_SHEET)}&tq=${encodeURIComponent('select A, B, C, D')}`;
+            const result = {};
+            try {
+                const response = await fetch(url);
+                if (!response.ok) return result;
+                const text = await response.text();
+                const data = JSON.parse(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1));
+                if (data.status === 'error') return result;
+                data.table.rows.forEach(row => {
+                    let date = row.c[0]?.v;
+                    const store = row.c[1]?.v;
+                    const n = Number(row.c[2]?.v);
+                    const night = Number(row.c[3]?.v);
+                    if (typeof date === 'string' && date.startsWith('Date(')) {
+                        const m = date.match(/Date\((\d+),(\d+),(\d+)\)/);
+                        if (m) date = `${m[1]}/${String(parseInt(m[2], 10) + 1).padStart(2, '0')}/${String(m[3]).padStart(2, '0')}`;
+                    }
+                    if (!date || !SAUNA_FIX_STORES.includes(store) || !Number.isFinite(n)) return;
+                    (result[store] = result[store] || {})[String(date)] = { n, night: Number.isFinite(night) ? night : null };
+                });
+            } catch (e) {
+                console.warn('サウナ人数（ナイト重複なし）のタブを読めませんでした', e);
+            }
+            return result;
+        }
+
         // 期間の女性人数の合計。女性人数が入っていない日（レシートが無い日など）は除いて足し、除いた日数も返す
         function sumJosei(rows) {
             const target = rows.filter(r => (r['人数(S)'] || 0) > 0);
@@ -224,6 +259,26 @@
                 total: withData.reduce((acc, r) => acc + r[JOSEI_KEY], 0),
                 missingDays: target.length - withData.length
             };
+        }
+
+        // 期間のナイトサウナ件数の合計。件数が入っていない日は除いて足す。1日も無ければ null
+        function sumNight(rows) {
+            const withData = rows.filter(r => typeof r[NIGHT_KEY] === 'number');
+            if (withData.length === 0) return null;
+            return { total: withData.reduce((acc, r) => acc + r[NIGHT_KEY], 0) };
+        }
+
+        // サウナ人数の下に出す「内ナイトサウナ」の行。内女性と同じ形で、紺の印と色で区別する
+        function renderNightRow(value, { large = false } = {}) {
+            const n = joseiCount(value);
+            if (n === null) return '';
+            return `
+                <div class="flex justify-between items-center pl-4">
+                    <span class="flex items-center gap-1.5 text-indigo-700 font-semibold ${large ? '' : 'text-sm'}">
+                        <span class="inline-block w-2 h-2 rounded-full bg-indigo-500 flex-shrink-0"></span>内ナイトサウナ:
+                    </span>
+                    <span class="${large ? 'text-xl' : 'text-base'} font-bold text-indigo-700 whitespace-nowrap">${formatNumber(n)}人</span>
+                </div>`;
         }
 
         // 「内女性」の人数を数字で返す（期間合計は {total} の形で来る）。無ければ null
@@ -568,7 +623,7 @@
                                             ${formatNumber(data?.[subKey] || 0)}${(label.includes('人数') || label.includes('客数')) ? '人' : '件'}
                                         </span>
                                     </div>
-                                    ${subKey === '人数(S)' ? renderJoseiRow(data?.[JOSEI_KEY], { large: true }) : ''}
+                                    ${subKey === '人数(S)' ? renderJoseiRow(data?.[JOSEI_KEY], { large: true }) + renderNightRow(data?.[NIGHT_KEY], { large: true }) : ''}
                                 `).join('')}
                                 ${countKey ? `
                                     <div class="flex justify-between items-center">
@@ -723,7 +778,7 @@
                                                         ${renderComparisonBadge({ current: currentData[sub.key] || 0, previous: prevData?.[sub.key], unit: sub.unit })}
                                                     </div>
                                                 </div>
-                                                ${sub.key === '人数(S)' ? renderJoseiRow(currentData[JOSEI_KEY]) : ''}
+                                                ${sub.key === '人数(S)' ? renderJoseiRow(currentData[JOSEI_KEY]) + renderNightRow(currentData[NIGHT_KEY]) : ''}
                                             `).join('')}
                                             ${subItems.length > 0 ? (() => {
                                                 const unitPrice = calcUnitPrice(currentData, key, subItems[0].key);
@@ -941,6 +996,7 @@
                     const filteredData = (state.allData[storeName] || []).filter(item => item['対象日'] >= start && item['対象日'] <= end);
                     const storeSummary = Object.fromEntries(SUMMABLE_KEYS.map(key => [key, filteredData.reduce((acc, item) => acc + (item[key] || 0), 0)]));
                     storeSummary[JOSEI_KEY] = JOSEI_SHOW_STORES.includes(storeName) ? sumJosei(filteredData) : null;
+                    storeSummary[NIGHT_KEY] = SAUNA_FIX_STORES.includes(storeName) ? sumNight(filteredData) : null;
                     if (isTotal(storeName)) storeSummary._missing = [...new Set(filteredData.flatMap(item => item._missing || []))];
                     return [storeName, storeSummary];
                 }));
@@ -965,6 +1021,7 @@
                     const filteredData = (state.allData[storeName] || []).filter(item => item['対象日'] >= compStart && item['対象日'] <= compEnd);
                     const storeSummary = Object.fromEntries(SUMMABLE_KEYS.map(key => [key, filteredData.reduce((acc, item) => acc + (item[key] || 0), 0)]));
                     storeSummary[JOSEI_KEY] = JOSEI_SHOW_STORES.includes(storeName) ? sumJosei(filteredData) : null;
+                    storeSummary[NIGHT_KEY] = SAUNA_FIX_STORES.includes(storeName) ? sumNight(filteredData) : null;
                     if (isTotal(storeName)) storeSummary._missing = [...new Set(filteredData.flatMap(item => item._missing || []))];
                     return [storeName, storeSummary];
                 }));
@@ -995,7 +1052,15 @@
 
 
             try {
-                const [data, josei] = await Promise.all([fetchAllSheetsData(), fetchJoseiData()]);
+                const [data, josei, saunaFix] = await Promise.all([fetchAllSheetsData(), fetchJoseiData(), fetchSaunaFixData()]);
+                // サウナ人数をナイト重複なしの数に置き換える（値がある日だけ。合計・前年比較もこの数で計算される）
+                SAUNA_FIX_STORES.forEach(storeName => {
+                    (data[storeName] || []).forEach(row => {
+                        const v = saunaFix[storeName]?.[row['対象日']];
+                        if (v) row['人数(S)'] = v.n;
+                        row[NIGHT_KEY] = v && typeof v.night === 'number' ? v.night : null;
+                    });
+                });
                 JOSEI_STORES.forEach(storeName => {
                     (data[storeName] || []).forEach(row => {
                         const v = josei[storeName]?.[row['対象日']];
